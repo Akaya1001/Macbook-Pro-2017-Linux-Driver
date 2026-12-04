@@ -4,3 +4,9 @@
 ACTION=="add|bind", SUBSYSTEM=="pci", TEST=="d3cold_allowed", ATTR{d3cold_allowed}="0"
 ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{class}=="0x060400", TEST=="power/control", ATTR{power/control}="on"
 ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x15d2|0x15d4", TEST=="power/control", ATTR{power/control}="on"
+
+# Prevent spurious wakeups from PCIe bridges, xHCI/Thunderbolt, and Broadcom Wi-Fi
+# (otherwise the Mac wakes up every ~40 min while closed). Only LID0 + RTC wake it.
+ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{class}=="0x060400", TEST=="power/wakeup", ATTR{power/wakeup}="disabled"
+ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0xa12f|0x15d2|0x15d4", TEST=="power/wakeup", ATTR{power/wakeup}="disabled"
+ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x14e4", ATTR{device}=="0x43ba", TEST=="power/wakeup", ATTR{power/wakeup}="disabled"

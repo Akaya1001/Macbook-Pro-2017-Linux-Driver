@@ -11,8 +11,8 @@ Touch Bar, speakers, suspend on lid close, USB-C after sleep, microphone, Blueto
 
 | Feature | Status | Component |
 |---|---|---|
-| Lid close → sleep, wakes up again | ✅ s2idle (S3 "deep" hangs on this model) | `suspend` |
-| USB-C devices after sleep | ✅ | `thunderbolt-resume` |
+| Lid close → sleep, wakes up again | ✅ s2idle + automatic S4 hibernate after 5 min (0 W, stays cold) | `suspend` + `hibernate` |
+| USB-C devices after sleep / hibernate | ✅ | `thunderbolt-resume` |
 | Touch Bar (ESC, media keys, Fn → F1–F12, dimming) | ✅ also after sleep | `ibridge` + `touchbar` |
 | FaceTime camera, ambient light sensor | ✅ | `ibridge` + `touchbar` |
 | Internal speakers | ✅ (amp gain reduced for safety) | `audio` |
@@ -66,6 +66,8 @@ sudo ./install.sh --dry-run              # show what would be done, change nothi
 sudo ./install.sh --only touchbar,audio  # only selected components (required ones are added)
 sudo ./install.sh --country AT           # Wi-Fi country (otherwise you are asked; --yes needs it)
 sudo ./install.sh --iso-keyboard         # also fix the ISO keyboard (^ and < swapped)
+sudo ./install.sh --hibernate-delay 10min  # customize s2idle -> S4 delay (0 = hibernate immediately)
+sudo ./install.sh --migrate-legacy       # archive clashing manual setup files automatically
 ./install.sh --check                     # what is installed
 sudo ./uninstall.sh                      # remove what the installer added (restores replaced files)
 ```
@@ -84,11 +86,12 @@ touchpad) change settings of that user.
 | Component | What it does |
 |---|---|
 | `firmware-backup` | Saves `EFI/APPLE` (the T1 firmware) to `/var/backups/mbp2017-linux/`. **Copy it somewhere safe** – if the EFI partition is wiped, the Touch Bar/camera are gone for good, and another Mac's copy does not work. |
-| `suspend` | `MemorySleepMode=s2idle`, PCI power pinning (`90-mbp-pm.rules`), lid → suspend. |
-| `thunderbolt-resume` | systemd sleep hook that unbinds the `thunderbolt` driver before s2idle. Otherwise the driver puts the Alpine Ridge router into "LC sleep", from which it never wakes in s2idle – USB-C stays dead until reboot. Side effect: Thunderbolt docks/eGPUs re-enumerate after every sleep. |
+| `suspend` | `MemorySleepMode=s2idle`, PCI power pinning (`90-mbp-pm.rules`), disables phantom ACPI wakeups (leaving only `LID0` + `rtc0`), saves/restores `gmux_backlight` across sleep. |
+| `hibernate` | Configures 0 W S4 `suspend-then-hibernate` (default `5min` via `--hibernate-delay`): sizes `/swap.img` (`RAM + 4 GB`), sets GRUB `resume=`/`resume_offset=`, adds dracut module `94mbpresume` (defers early KMS until after `systemd-hibernate-resume` so Polaris SMU and `gmux_backlight` resume cleanly), and unlocks Polkit hibernate. Without S4, `s2idle` alone keeps the Radeon + PCIe S0 rails powered (~14.5 W) and drains the battery in a closed bag. |
+| `thunderbolt-resume` | systemd sleep hook that unbinds the `thunderbolt` driver before sleep/hibernate. Otherwise the driver puts the Alpine Ridge router into "LC sleep", from which it never wakes in s2idle – USB-C stays dead until reboot. Side effect: Thunderbolt docks/eGPUs re-enumerate after every sleep. |
 | `ibridge` | Stops usbmuxd's udev rule from de-configuring the T1 iBridge (`05ac:8600`) and forces USB configuration 1. iPhone support stays. |
 | `touchbar` | DKMS module `apple-t1-touchbar` (apple-ibridge, apple-ib-tb, apple-ib-als), blacklists `hid_sensor_hub` (it would grab the Touch Bar interface), bind service + resume hook. |
-| `audio` | DKMS module `snd-hda-cs8409-apple` ([davidjo/snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro)), built against the Ubuntu kernel source of your exact kernel (downloaded automatically, ~190 MB once per kernel). Speaker amp gain lowered from 0x01 to 0x30 (−24 dB). |
+| `audio` | DKMS module `snd-hda-cs8409-apple` ([davidjo/snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro)), built against the Ubuntu kernel source of your exact kernel (downloaded automatically, ~190 MB once per kernel). Speaker amp gain lowered from 0x01 to 0x30 (−24 dB) + automatic codec/amp reprogramming after S3/S4 power loss ([PR #220](https://github.com/davidjo/snd_hda_macbookpro/pull/220)). |
 | `mic` | PipeWire virtual microphone "Microphone (boosted + noise filter)": +24 dB gain, WebRTC noise suppression, echo cancellation, auto gain control. |
 | `bluetooth` | Disables mSBC so Bluetooth headsets use CVSD for the microphone. |
 | `wifi-regdom` | Fixed regulatory domain (`cfg80211 ieee80211_regdom=XX`). You are asked for your country (suggested from the current regulatory domain or time zone); with `--yes` pass `--country XX`, otherwise this step is skipped. |
@@ -148,7 +151,7 @@ differs).
 - Ronald Tschalär – original T1 iBridge/Touch Bar/ALS drivers
 - [parport0/mbp-t1-touchbar-driver](https://github.com/parport0/mbp-t1-touchbar-driver) – port to recent kernels (base, commit `6d62f38`)
 - [AJ-dev-i60/t1-touchbar](https://github.com/AJ-dev-i60/t1-touchbar) – kernel-7 port; the `skip_acpi_power` SOCW skip (P1) and the sub-device NULL check (P4) are taken from its `apple-ib-drv/apple-ibridge.c` (GPL-2.0)
-- [davidjo/snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro) – CS8409 Apple audio
+- [davidjo/snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro) – CS8409 Apple audio, plus [@Francisco-Beltran-Millalen](https://github.com/Francisco-Beltran-Millalen)'s codec resume reprogramming patch ([PR #220](https://github.com/davidjo/snd_hda_macbookpro/pull/220))
 - [Dunedan/mbp-2016-linux](https://github.com/Dunedan/mbp-2016-linux) – the reference for these Macs
 - [@orospakr](https://github.com/orospakr) – identified the Alpine Ridge "LC sleep" mechanism on a MacBookPro14,1 ([omacom/omarchy#9899](https://github.com/omacom/omarchy/pull/9899)); [omacom/omarchy-pkgs#596](https://github.com/omacom/omarchy-pkgs/pull/596) – confirmed it for s2idle on the MacBookPro14,3
 

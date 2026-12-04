@@ -13,18 +13,21 @@
 #        ./install.sh --check         show what is installed
 #   sudo ./install.sh --uninstall [--only x,y]   remove (and restore backed-up files)
 #
-# Options: --country XX (Wi-Fi regulatory domain), --iso-keyboard, --force (unsupported model)
+# Options: --country XX (Wi-Fi regulatory domain), --iso-keyboard,
+#          --hibernate-delay <time> (default: 5min; 0 = hibernate immediately on lid close),
+#          --migrate-legacy (archive clashing manual files of selected components), --force
 set -uo pipefail
 REPO=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # shellcheck source=lib/common.sh
 . "$REPO/lib/common.sh"
 
-MODE=install ONLY= SKIP= ALL=0 FORCE=0 ISO=0
+MODE=install ONLY= SKIP= ALL=0 FORCE=0 ISO=0 MIGRATE_LEGACY=0
+HIBERNATE_DELAY=${HIBERNATE_DELAY:-5min}
 while [ $# -gt 0 ]; do
     case "$1" in
         --yes|-y) ASSUME_YES=1 ;;
         --all) ALL=1 ;;
-        --only|--skip|--country) [ $# -ge 2 ] && [[ $2 != -* ]] || die "$1 needs a value (see --help)" ;;&
+        --only|--skip|--country|--hibernate-delay) [ $# -ge 2 ] && [[ $2 != -* ]] || die "$1 needs a value (see --help)" ;;&
         --only) ONLY=$2; shift ;;
         --only=*) ONLY=${1#*=} ;;
         --skip) SKIP=$2; shift ;;
@@ -35,14 +38,17 @@ while [ $# -gt 0 ]; do
         --uninstall) MODE=uninstall ;;
         --country) WIFI_COUNTRY=$2; shift ;;
         --country=*) WIFI_COUNTRY=${1#*=} ;;
+        --hibernate-delay) HIBERNATE_DELAY=$2; shift ;;
+        --hibernate-delay=*) HIBERNATE_DELAY=${1#*=} ;;
         --iso-keyboard) ISO=1 ;;
+        --migrate-legacy) MIGRATE_LEGACY=1 ;;
         --force) FORCE=1 ;;
         -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;;
         *) die "unknown option: $1 (see --help)" ;;
     esac
     shift
 done
-export DRY_RUN ASSUME_YES WIFI_COUNTRY
+export DRY_RUN ASSUME_YES WIFI_COUNTRY HIBERNATE_DELAY
 
 in_list() { [[ ",$2," == *",$1,"* ]]; }
 
@@ -98,26 +104,61 @@ do_check() {
     true
 }
 
-# files from a manual setup (earlier versions of these fixes, other guides) that would clash
-LEGACY=(
-    /etc/modprobe.d/t1-touchbar.conf /etc/modprobe.d/t1-ibridge-no-sensorhub.conf /etc/modprobe.d/cfg80211-regdom.conf
-    /etc/udev/rules.d/99-ibridge.rules /etc/udev/rules.d/90-mbp143-pm.rules
-    /usr/lib/systemd/system-sleep/tb-s2idle /usr/lib/systemd/system-sleep/t1-touchbar
-    /usr/local/sbin/t1-touchbar-bind /usr/local/sbin/gmux-dark
-    /etc/systemd/system/t1-touchbar-bind.service /etc/systemd/system/gmux-restore-brightness.service
-    /etc/systemd/sleep.conf.d/10-s2idle.conf /etc/systemd/logind.conf.d/10-lid.conf
-    /etc/dracut.conf.d/20-early-kms.conf /etc/dracut.conf.d/21-gmux-dark.conf /etc/default/grub.d/91-applespi-iso.cfg
-)
+# files from a manual setup (earlier versions of these fixes, other guides) mapped to their component
+legacy_pairs() {
+    cat <<EOF
+suspend	/etc/systemd/sleep.conf.d/10-s2idle.conf
+suspend	/etc/systemd/logind.conf.d/10-lid.conf
+suspend	/etc/udev/rules.d/90-mbp143-pm.rules
+thunderbolt-resume	/usr/lib/systemd/system-sleep/tb-s2idle
+ibridge	/etc/udev/rules.d/99-ibridge.rules
+touchbar	/etc/modprobe.d/t1-touchbar.conf
+touchbar	/etc/modprobe.d/t1-ibridge-no-sensorhub.conf
+touchbar	/usr/lib/systemd/system-sleep/t1-touchbar
+touchbar	/usr/local/sbin/t1-touchbar-bind
+touchbar	/etc/systemd/system/t1-touchbar-bind.service
+wifi-regdom	/etc/modprobe.d/cfg80211-regdom.conf
+keyboard-iso	/etc/default/grub.d/91-applespi-iso.cfg
+boot-splash	/etc/dracut.conf.d/20-early-kms.conf
+boot-splash	/etc/dracut.conf.d/21-gmux-dark.conf
+boot-splash	/usr/local/sbin/gmux-dark
+boot-splash	/etc/systemd/system/gmux-restore-brightness.service
+EOF
+    if [ -d /usr/lib/dracut/modules.d/95gmuxdark ] && ! grep -q 95gmuxdark "$MANIFEST" 2>/dev/null; then
+        printf 'boot-splash\t/usr/lib/dracut/modules.d/95gmuxdark\n'
+    fi
+    if [ -n "$TARGET_HOME" ]; then
+        printf 'mic\t%s/.config/pipewire/pipewire.conf.d/60-mic-clean.conf\n' "$TARGET_HOME"
+        printf 'bluetooth\t%s/.config/wireplumber/wireplumber.conf.d/51-bluez-no-msbc.conf\n' "$TARGET_HOME"
+    fi
+}
 legacy_check() {
-    local f found=()
-    for f in "${LEGACY[@]}"; do [ -e "$f" ] && found+=("$f"); done
-    [ -n "$TARGET_HOME" ] && for f in .config/pipewire/pipewire.conf.d/60-mic-clean.conf .config/wireplumber/wireplumber.conf.d/51-bluez-no-msbc.conf; do
-        [ -e "$TARGET_HOME/$f" ] && found+=("$TARGET_HOME/$f"); done
-    [ -d /usr/lib/dracut/modules.d/95gmuxdark ] && ! grep -q 95gmuxdark "$MANIFEST" 2>/dev/null && found+=(/usr/lib/dracut/modules.d/95gmuxdark)
+    local comp f found=()
+    while IFS=$'\t' read -r comp f; do
+        [ -n "$ONLY" ] && ! in_list "$comp" "$ONLY" && continue
+        [ -n "$SKIP" ] && in_list "$comp" "$SKIP" && continue
+        [ -e "$f" ] && found+=("$f")
+    done < <(legacy_pairs)
     [ ${#found[@]} -eq 0 ] && return 0
+    if [ "$MIGRATE_LEGACY" = 1 ]; then
+        local arch=/var/backups/mbp2017-linux/legacy-$(date +%Y%m%d-%H%M%S)
+        info "archiving ${#found[@]} legacy file(s) to $arch"
+        for f in "${found[@]}"; do
+            case "$f" in
+                /etc/systemd/system/*.service) run systemctl disable "$(basename "$f")" 2>/dev/null || true ;;
+            esac
+            if [ "$DRY_RUN" = 1 ]; then
+                printf '     [dry-run] mv %s -> %s%s\n' "$f" "$arch" "$f"
+            else
+                mkdir -p "$arch$(dirname "$f")" && mv "$f" "$arch$f"
+                ok "archived $f"
+            fi
+        done
+        return 0
+    fi
     warn "found files from an earlier manual setup that would clash with this installer:"
     printf '       %s\n' "${found[@]}" >&2
-    warn "move them away first (e.g. sudo mkdir -p /root/mbp-legacy && sudo mv <files> /root/mbp-legacy/), or use --force to continue anyway"
+    warn "pass --migrate-legacy to archive them automatically, move them away first, or use --force"
     [ "$FORCE" = 1 ] || [ "$DRY_RUN" = 1 ] || exit 1
 }
 
@@ -128,18 +169,24 @@ do_install() {
         command -v "$t" >/dev/null || { [ "$FORCE" = 1 ] && warn "$t missing" || die "this installer needs Ubuntu (missing $t) – use --force to try anyway"; }
     done
     is_ubuntu || warn "only tested on Ubuntu 26.04 – other distributions may not work"
-    legacy_check
-    # --only: add required components automatically
+    # --only: add required components automatically (repeat until transitive closure)
     if [ -n "$ONLY" ]; then
-        for f in "$REPO"/components/*.sh; do
-            load_component "$f"
-            if in_list "$NAME" "$ONLY" && [ -n "$REQUIRES" ] && ! in_list "$REQUIRES" "$ONLY"; then
-                ONLY+=",$REQUIRES"; info "adding required component '$REQUIRES' (needed by $NAME)"
-            fi
+        local added=1
+        while [ "$added" = 1 ]; do
+            added=0
+            for f in "$REPO"/components/*.sh; do
+                load_component "$f"
+                if in_list "$NAME" "$ONLY" && [ -n "$REQUIRES" ] && ! in_list "$REQUIRES" "$ONLY"; then
+                    ONLY+=",$REQUIRES"; info "adding required component '$REQUIRES' (needed by $NAME)"
+                    added=1
+                fi
+            done
         done
     fi
+    legacy_check
     [ "$DRY_RUN" = 1 ] || { apt-get update -qq || warn "apt-get update failed"; }
     local f why done_list=" " sel
+    DEFER_INITRAMFS=1
     for f in "$REPO"/components/*.sh; do
         load_component "$f"
         [ -n "$ONLY" ] && ! in_list "$NAME" "$ONLY" && continue
@@ -162,6 +209,8 @@ do_install() {
         done_list+="$NAME "
         [ "$DRY_RUN" = 1 ] || { mkdir -p "$STATE_DIR"; grep -qx "$NAME" "$STATE_DIR/installed" 2>/dev/null || echo "$NAME" >> "$STATE_DIR/installed"; }
     done
+    DEFER_INITRAMFS=0
+    [ "$INITRAMFS_PENDING" = 1 ] && rebuild_initramfs
     echo
     ok "done:${done_list}"
     [ "$NEEDS_REBOOT" = 1 ] && warn "please REBOOT now to activate the changes"

@@ -11,11 +11,11 @@ und überstehen damit Kernel-Updates (innerhalb der Kernelreihe 7.0).
 
 | Funktion | Stand | Komponente |
 |---|---|---|
-| Zuklappen → Schlafen, wacht wieder auf | ✅ s2idle (S3 „deep“ hängt auf diesem Modell) | `suspend` |
+| Zuklappen → Schlafen, wacht wieder auf | ✅ `suspend-then-hibernate` (nach 5 Min. automatisch S4 = 0 W & kalt) | `suspend` + `hibernate` |
 | USB-C-Geräte nach dem Aufwachen | ✅ | `thunderbolt-resume` |
-| Touch Bar (ESC, Medientasten, Fn → F1–F12, Dimmen) | ✅ auch nach dem Schlafen | `ibridge` + `touchbar` |
+| Touch Bar (ESC, Medientasten, Fn → F1–F12, Dimmen) | ✅ auch nach dem Schlafen / Hibernate | `ibridge` + `touchbar` |
 | FaceTime-Kamera, Umgebungslichtsensor | ✅ | `ibridge` + `touchbar` |
-| Interne Lautsprecher | ✅ (Verstärkung zur Sicherheit reduziert) | `audio` |
+| Interne Lautsprecher | ✅ (Verstärkung reduziert + S4/S3-Aufwach-Fix) | `audio` |
 | Kopfhörerbuchse | ✅ (Standardtreiber) | – |
 | Internes Mikrofon | ✅ ~20 dB lauter + Rauschfilter | `mic` |
 | Bluetooth-Audio | ✅ (siehe Tipp unten) | – |
@@ -60,6 +60,8 @@ sudo ./install.sh --dry-run              # nur anzeigen, was passieren würde
 sudo ./install.sh --only touchbar,audio  # nur bestimmte Komponenten (benötigte kommen automatisch dazu)
 sudo ./install.sh --country DE           # WLAN-Land (sonst wird gefragt; bei --yes nötig)
 sudo ./install.sh --iso-keyboard         # deutsche Tastatur: ^ und < richtig belegen
+sudo ./install.sh --hibernate-delay 10min  # Zeit bis S4-Hibernate anpassen (0 = sofort Hibernate)
+sudo ./install.sh --migrate-legacy       # ältere manuelle Setup-Dateien automatisch archivieren
 ./install.sh --check                     # was ist installiert?
 sudo ./uninstall.sh                      # Installiertes entfernen (ersetzte Dateien werden wiederhergestellt)
 ```

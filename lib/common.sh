@@ -116,7 +116,10 @@ apt_install() {
     run apt-get install -y "${missing[@]}" || die "apt-get install ${missing[*]} failed"
 }
 
+DEFER_INITRAMFS=0
+INITRAMFS_PENDING=0
 rebuild_initramfs() {
+    if [ "$DEFER_INITRAMFS" = 1 ]; then INITRAMFS_PENDING=1; return 0; fi
     info "rebuilding initramfs for all installed kernels"
     run update-initramfs -u -k all || warn "initramfs rebuild failed for at least one kernel"
 }

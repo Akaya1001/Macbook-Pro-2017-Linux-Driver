@@ -1,0 +1,16 @@
+// Allow hibernate and suspend-then-hibernate on MacBook Pro (overrides com.ubuntu.desktop.rules)
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.upower.hibernate" ||
+        action.id == "org.freedesktop.login1.hibernate" ||
+        action.id == "org.freedesktop.login1.hibernate-multiple-sessions" ||
+        action.id == "org.freedesktop.login1.hibernate-ignore-inhibit" ||
+        action.id == "org.freedesktop.login1.handle-hibernate-key" ||
+        action.id == "org.freedesktop.login1.suspend-then-hibernate" ||
+        action.id == "org.freedesktop.login1.suspend-then-hibernate-multiple-sessions" ||
+        action.id == "org.freedesktop.login1.suspend-then-hibernate-ignore-inhibit" ||
+        action.id == "org.freedesktop.login1.handle-lid-switch") {
+        if (subject.active || subject.user == "root" || subject.user == "gdm" || subject.user == "gdm-greeter") {
+            return polkit.Result.YES;
+        }
+    }
+});

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Disable spurious ACPI wakeup sources (XHC1/2/3, ARPT, PCIe root ports, SPIT)
+# while keeping LID0 (lid open) and rtc0 (suspend-then-hibernate alarm) enabled.
+if [ -r /proc/acpi/wakeup ] && [ -w /proc/acpi/wakeup ]; then
+    awk '$3 == "*enabled" && $1 != "LID0" { print $1 }' /proc/acpi/wakeup | while read -r dev; do
+        echo "$dev" > /proc/acpi/wakeup 2>/dev/null && logger -t mbp-acpi-wakeup "disabled $dev"
+    done
+    awk '$3 == "*disabled" && $1 == "LID0" { print $1 }' /proc/acpi/wakeup | while read -r dev; do
+        echo "$dev" > /proc/acpi/wakeup 2>/dev/null && logger -t mbp-acpi-wakeup "enabled $dev"
+    done
+fi
+for w in /sys/devices/platform/PNP0C0D:00/power/wakeup /sys/class/rtc/rtc0/device/power/wakeup; do
+    [ -w "$w" ] && echo enabled > "$w" 2>/dev/null
+done
+exit 0

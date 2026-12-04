@@ -1,0 +1,67 @@
+#!/bin/sh
+# MacBook Pro 2017 sleep helper (s2idle + hibernate + suspend-then-hibernate):
+# 1. Save gmux_backlight before sleep; keep it dark across the closed-lid
+#    s2idle -> hibernate transition, and restore brightness when waking open.
+# 2. Disable SPI keyboard/trackpad wakeup while the lid is closed so lid flex
+#    in a backpack cannot wake the Mac; re-enable when open.
+# 3. Force Radeon DPM to 'low' before sleep and restore 'auto' on wake.
+
+BL=/sys/class/backlight/gmux_backlight/brightness
+SAVED=/run/mbp-sleep-brightness
+SPI_WAKE=/sys/bus/spi/devices/spi-APP000D:00/power/wakeup
+log() { logger -t mbp-sleep-pm "$*"; }
+
+lid_closed() { grep -q closed /proc/acpi/button/lid/*/state 2>/dev/null; }
+
+set_dgpu_dpm() {
+    for d in /sys/class/drm/card*/device; do
+        [ "$(cat "$d/vendor" 2>/dev/null)" = 0x1002 ] || continue
+        [ -w "$d/power_dpm_force_performance_level" ] && echo "$1" > "$d/power_dpm_force_performance_level" 2>/dev/null
+    done
+}
+
+case "$1" in
+pre)
+    if [ -r "$BL" ] && [ ! -s "$SAVED" ]; then
+        cur=$(cat "$BL" 2>/dev/null)
+        if [ "${cur:-0}" -gt 0 ] 2>/dev/null; then
+            echo "$cur" > "$SAVED"
+            log "saved brightness $cur"
+        fi
+    fi
+    if lid_closed; then
+        [ -w "$SPI_WAKE" ] && echo disabled > "$SPI_WAKE" 2>/dev/null
+        if [ -r /proc/acpi/wakeup ] && [ -w /proc/acpi/wakeup ]; then
+            awk '$1 == "SPIT" && $3 == "*enabled" { print $1 }' /proc/acpi/wakeup | while read -r d; do
+                echo "$d" > /proc/acpi/wakeup 2>/dev/null
+            done
+        fi
+    else
+        [ -w "$SPI_WAKE" ] && echo enabled > "$SPI_WAKE" 2>/dev/null
+    fi
+    set_dgpu_dpm low
+    ;;
+post)
+    # During suspend-then-hibernate, RTC wakes the system with the lid still closed
+    # solely to enter hibernate next: keep the screen off and keep $SAVED intact.
+    if lid_closed && [ "$2" = "suspend-then-hibernate" ] && [ "${SYSTEMD_SLEEP_ACTION:-}" = "suspend" ]; then
+        [ -w "$BL" ] && echo 0 > "$BL" 2>/dev/null
+        log "s2h transition with lid closed: keeping backlight off"
+        exit 0
+    fi
+    set_dgpu_dpm auto
+    if [ -w "$BL" ] && [ -s "$SAVED" ]; then
+        v=$(cat "$SAVED" 2>/dev/null)
+        [ "${v:-0}" -gt 0 ] 2>/dev/null || v=500
+        echo "$v" > "$BL" 2>/dev/null && rm -f "$SAVED"
+        log "restored brightness $v"
+    elif [ -w "$BL" ] && [ "$(cat "$BL" 2>/dev/null)" = "0" ] && ! lid_closed; then
+        echo 500 > "$BL" 2>/dev/null
+        log "restored fallback brightness 500"
+    fi
+    if ! lid_closed; then
+        [ -w "$SPI_WAKE" ] && echo enabled > "$SPI_WAKE" 2>/dev/null
+    fi
+    ;;
+esac
+exit 0

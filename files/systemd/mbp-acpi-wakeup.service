@@ -1,0 +1,11 @@
+[Unit]
+Description=Disable spurious MacBook Pro ACPI wakeup sources (keep only LID0 + RTC)
+After=systemd-udevd.service multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mbp-acpi-wakeup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

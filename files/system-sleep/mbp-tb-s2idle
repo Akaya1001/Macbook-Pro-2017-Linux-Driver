@@ -7,7 +7,7 @@ DRV=/sys/bus/pci/drivers/thunderbolt
 log() { logger -t mbp-tb-s2idle "$*"; }
 case "$1" in
 pre)
-  case "$2" in suspend|suspend-then-hibernate) ;; *) exit 0 ;; esac
+  case "$2" in suspend|hibernate|suspend-then-hibernate|hybrid-sleep) ;; *) exit 0 ;; esac
   : > "$STATE"
   for d in /sys/bus/pci/devices/*; do
     [ "$(cat "$d/vendor")" = 0x8086 ] && [ "$(cat "$d/device")" = 0x15d2 ] || continue

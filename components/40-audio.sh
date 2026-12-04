@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 NAME=audio
-DESC="Internal speakers (CS8409 + MAX98706 amps) – davidjo/snd_hda_macbookpro, amp gain reduced for safety"
+DESC="Internal speakers (CS8409 + MAX98706 amps) – davidjo/snd_hda_macbookpro, amp gain reduced + S4/S3 resume fix"
 DEFAULT=y
 PKG=snd-hda-cs8409-apple
-PKGVER=0.2.89b22ff
+PKGVER=0.3.89b22ff
 codec_subsys() { grep -h 'Subsystem Id' /proc/asound/card*/codec#* 2>/dev/null | awk '{print $3}'; }
 comp_applicable() {
     codec_subsys | grep -cx 0x106b3900 >/dev/null || { echo "only tested on MacBookPro14,3 (codec subsystem 0x106b3900)"; return 1; }
