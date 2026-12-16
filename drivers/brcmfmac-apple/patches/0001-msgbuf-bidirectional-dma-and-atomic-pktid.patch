@@ -1,0 +1,144 @@
+--- a/brcmfmac/msgbuf.c	2026-12-16 12:55:20.757220562 +0100
++++ b/brcmfmac/msgbuf.c	2026-12-16 12:55:20.771888876 +0100
+@@ -278,6 +278,7 @@
+ struct brcmf_msgbuf_pktid {
+ 	atomic_t  allocated;
+ 	u16 data_offset;
++	u32 map_len;
+ 	struct sk_buff *skb;
+ 	dma_addr_t physaddr;
+ };
+@@ -323,42 +324,49 @@
+ 			 dma_addr_t *physaddr, u32 *idx)
+ {
+ 	struct brcmf_msgbuf_pktid *array;
++	u32 map_len;
+ 	u32 count;
+ 
++	if (skb->len <= data_offset)
++		return -EINVAL;
++
+ 	array = pktids->array;
++	map_len = skb->len - data_offset;
+ 
+ 	*physaddr = dma_map_single(dev, skb->data + data_offset,
+-				   skb->len - data_offset, pktids->direction);
++				   map_len, pktids->direction);
+ 
+ 	if (dma_mapping_error(dev, *physaddr)) {
+ 		brcmf_err("dma_map_single failed !!\n");
+ 		return -ENOMEM;
+ 	}
+ 
+-	*idx = pktids->last_allocated_idx;
++	*idx = READ_ONCE(pktids->last_allocated_idx);
+ 
+ 	count = 0;
+ 	do {
+ 		(*idx)++;
+-		if (*idx == pktids->array_size)
++		if (*idx >= pktids->array_size)
+ 			*idx = 0;
+-		if (array[*idx].allocated.counter == 0)
+-			if (atomic_cmpxchg(&array[*idx].allocated, 0, 1) == 0)
+-				break;
++		if (atomic_read(&array[*idx].allocated) == 0 &&
++		    atomic_cmpxchg(&array[*idx].allocated, 0, 2) == 0)
++			break;
+ 		count++;
+ 	} while (count < pktids->array_size);
+ 
+ 	if (count == pktids->array_size) {
+-		dma_unmap_single(dev, *physaddr, skb->len - data_offset,
++		dma_unmap_single(dev, *physaddr, map_len,
+ 				 pktids->direction);
+ 		return -ENOMEM;
+ 	}
+ 
+ 	array[*idx].data_offset = data_offset;
++	array[*idx].map_len = map_len;
+ 	array[*idx].physaddr = *physaddr;
+ 	array[*idx].skb = skb;
++	atomic_set_release(&array[*idx].allocated, 1);
+ 
+-	pktids->last_allocated_idx = *idx;
++	WRITE_ONCE(pktids->last_allocated_idx, *idx);
+ 
+ 	return 0;
+ }
+@@ -369,25 +377,27 @@
+ 		       u32 idx)
+ {
+ 	struct brcmf_msgbuf_pktid *pktid;
++	dma_addr_t physaddr;
+ 	struct sk_buff *skb;
++	u32 map_len;
+ 
+ 	if (idx >= pktids->array_size) {
+ 		brcmf_err("Invalid packet id %d (max %d)\n", idx,
+ 			  pktids->array_size);
+ 		return NULL;
+ 	}
+-	if (pktids->array[idx].allocated.counter) {
+-		pktid = &pktids->array[idx];
+-		dma_unmap_single(dev, pktid->physaddr,
+-				 pktid->skb->len - pktid->data_offset,
+-				 pktids->direction);
++	pktid = &pktids->array[idx];
++	if (atomic_cmpxchg(&pktid->allocated, 1, 2) == 1) {
++		physaddr = pktid->physaddr;
++		map_len = pktid->map_len;
+ 		skb = pktid->skb;
+-		pktid->allocated.counter = 0;
++		pktid->skb = NULL;
++		dma_unmap_single(dev, physaddr, map_len, pktids->direction);
++		atomic_set_release(&pktid->allocated, 0);
+ 		return skb;
+-	} else {
+-		brcmf_err("Invalid packet id %d (not in use)\n", idx);
+ 	}
+ 
++	brcmf_err("Invalid packet id %d (not in use)\n", idx);
+ 	return NULL;
+ }
+ 
+@@ -403,12 +413,14 @@
+ 	array = pktids->array;
+ 	count = 0;
+ 	do {
+-		if (array[count].allocated.counter) {
+-			pktid = &array[count];
++		pktid = &array[count];
++		if (atomic_cmpxchg(&pktid->allocated, 1, 2) == 1) {
+ 			dma_unmap_single(dev, pktid->physaddr,
+-					 pktid->skb->len - pktid->data_offset,
++					 pktid->map_len,
+ 					 pktids->direction);
+ 			brcmu_pkt_buf_free_skb(pktid->skb);
++			pktid->skb = NULL;
++			atomic_set_release(&pktid->allocated, 0);
+ 		}
+ 		count++;
+ 	} while (count < pktids->array_size);
+@@ -1634,12 +1646,19 @@
+ 	msgbuf->max_ioctlrespbuf = BRCMF_MSGBUF_MAX_IOCTLRESPBUF_POST;
+ 	msgbuf->max_eventbuf = BRCMF_MSGBUF_MAX_EVENTBUF_POST;
+ 
++	/*
++	 * Broadcom PCIe FullMAC firmware (BCM43602 on Apple MacBookPro13,x/14,x)
++	 * performs PCIe DMA reads on posted RX/event/ioctl buffers during WPA
++	 * association. Under Intel VT-d IOMMU (DMAR), DMA_FROM_DEVICE clears
++	 * PTE Read access and triggers a fatal PCIe Completer Abort that wedges
++	 * the firmware control ring. Map both pools as DMA_BIDIRECTIONAL.
++	 */
+ 	msgbuf->tx_pktids = brcmf_msgbuf_init_pktids(NR_TX_PKTIDS,
+-						     DMA_TO_DEVICE);
++						     DMA_BIDIRECTIONAL);
+ 	if (!msgbuf->tx_pktids)
+ 		goto fail;
+ 	msgbuf->rx_pktids = brcmf_msgbuf_init_pktids(NR_RX_PKTIDS,
+-						     DMA_FROM_DEVICE);
++						     DMA_BIDIRECTIONAL);
+ 	if (!msgbuf->rx_pktids)
+ 		goto fail;
+ 

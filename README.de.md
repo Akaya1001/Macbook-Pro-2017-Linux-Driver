@@ -20,15 +20,16 @@ und überstehen damit Kernel-Updates (innerhalb der Kernelreihe 7.0).
 | Internes Mikrofon | ✅ ~20 dB lauter + Rauschfilter | `mic` |
 | Bluetooth-Audio | ✅ (siehe Tipp unten) | – |
 | Bluetooth-Headset-Mikrofon | ✅ CVSD (mSBC liefert auf diesem Chip nur Stille) | `bluetooth` |
+| WLAN (BCM43602 ab Kernel ≥ 7.0.0-48) | ✅ behebt Intel-VT-d-IOMMU-`DMAR`-Fault & Firmware-Hänger | `wifi-brcmfmac` |
 | WLAN 5 GHz | ✅ kein Zurückfallen auf 2,4 GHz mehr | `wifi-regdom` |
 | Deutsche (ISO-)Tastatur | ✅ optional | `keyboard-iso` |
-| Boot-Bild ohne Flackern | ✅ | `boot-splash` |
+| Boot-Bild ohne Flackern & ohne Boot-Fehler | ✅ frühes `amdgpu` + keine Initramfs-/SSSD-Fehler | `boot-splash` + `boot-clean` |
 | Touchpad: keine Handballen-Klicks beim Tippen | ✅ optional | `touchpad` |
 | Touch ID | ❌ mit diesen Treibern nicht möglich |
 | Kabel-Headset-Mikrofon (Klinke) | ❌ Treiber-Einschränkung (Fix in Arbeit, nicht enthalten) |
 | Eigene Grafiken auf der Touch Bar | ❌ braucht einen anderen T1-Modus (nicht enthalten) |
 
-**Getestet auf:** MacBookPro14,3 mit Ubuntu 26.04 LTS, Kernel 7.0.0-38-generic, GNOME (Wayland).
+**Getestet auf:** MacBookPro14,3 mit Ubuntu 26.04 LTS, Kernel 7.0.0-48-generic, GNOME (Wayland).
 Alle Fixes wurden auf diesem Mac entwickelt und geprüft; der Installer, der sie bündelt, ist neu –
 bei Problemen bitte ein Issue öffnen (mit `./install.sh --check` und `journalctl -b -k`).
 

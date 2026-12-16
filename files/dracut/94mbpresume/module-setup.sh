@@ -17,4 +17,7 @@ install() {
     inst_simple "$moddir/mbp-initrd-kms.service" "$systemdsystemunitdir/mbp-initrd-kms.service"
     inst_multiple modprobe
     $SYSTEMCTL -q --root "$initdir" enable mbp-initrd-kms.service
+    # 74udev-rules copies host /etc/udev/rules.d/39-usbmuxd.rules into initramfs,
+    # where user 'usbmux' does not exist in /etc/passwd and usbmuxd is absent.
+    rm -f "$initdir/etc/udev/rules.d/39-usbmuxd.rules"
 }

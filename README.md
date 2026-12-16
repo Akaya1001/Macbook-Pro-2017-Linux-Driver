@@ -20,9 +20,10 @@ Touch Bar, speakers, suspend on lid close, USB-C after sleep, microphone, Blueto
 | Internal microphone | ✅ ~20 dB louder + noise filter | `mic` |
 | Bluetooth audio | ✅ (see tip below) | – |
 | Bluetooth headset microphone | ✅ CVSD (mSBC delivers silence on this chip) | `bluetooth` |
+| Wi-Fi (BCM43602 on kernel ≥ 7.0.0-48) | ✅ fixes Intel VT-d IOMMU `DMAR` Read fault & firmware hang | `wifi-brcmfmac` |
 | Wi-Fi 5 GHz | ✅ no more drop to 2.4 GHz | `wifi-regdom` |
 | ISO (German etc.) keyboard layout | ✅ optional | `keyboard-iso` |
-| Boot screen without flicker | ✅ | `boot-splash` |
+| Boot screen & clean boot logs | ✅ early amdgpu without flicker + no initramfs/SSSD boot errors | `boot-splash` + `boot-clean` |
 | Touchpad palm clicks while typing | ✅ optional | `touchpad` |
 | Touch ID | ❌ not possible with these drivers |
 | Wired (3.5 mm) headset microphone | ❌ driver limitation (fix in progress, not included) |
@@ -31,7 +32,7 @@ Touch Bar, speakers, suspend on lid close, USB-C after sleep, microphone, Blueto
 ### Tested on
 
 - **MacBookPro14,3** (15", 2017, Radeon Pro 555/560 + Intel HD 630, T1)
-- **Ubuntu 26.04 LTS**, kernel **7.0.0-38-generic**, GNOME (Wayland), PipeWire 1.6
+- **Ubuntu 26.04 LTS**, kernel **7.0.0-48-generic**, GNOME (Wayland), PipeWire 1.6
 
 Every fix was developed and verified on this machine. The installer that packages them is new –
 if something goes wrong, please open an issue (with `./install.sh --check` and `journalctl -b -k`).
@@ -94,9 +95,11 @@ touchpad) change settings of that user.
 | `audio` | DKMS module `snd-hda-cs8409-apple` ([davidjo/snd_hda_macbookpro](https://github.com/davidjo/snd_hda_macbookpro)), built against the Ubuntu kernel source of your exact kernel (downloaded automatically, ~190 MB once per kernel). Speaker amp gain lowered from 0x01 to 0x30 (−24 dB) + automatic codec/amp reprogramming after S3/S4 power loss ([PR #220](https://github.com/davidjo/snd_hda_macbookpro/pull/220)). |
 | `mic` | PipeWire virtual microphone "Microphone (boosted + noise filter)": +24 dB gain, WebRTC noise suppression, echo cancellation, auto gain control. |
 | `bluetooth` | Disables mSBC so Bluetooth headsets use CVSD for the microphone. |
+| `wifi-brcmfmac` | DKMS module `brcmfmac-apple` built against the exact Ubuntu kernel source (live-reloaded without reboot). Fixes the ≥ `7.0.0-48` `brcmfmac` `msgbuf.c` regression where `rx_pktids` began using `DMA_FROM_DEVICE` (Write-only in Intel VT-d IOMMU), triggering `DMAR: [DMA Read NO_PASID] ... PTE Read access is not set` on BCM43602 during WPA association and deadlocking the firmware control ring (`brcmf_msgbuf_query_dcmd: Timeout`). |
 | `wifi-regdom` | Fixed regulatory domain (`cfg80211 ieee80211_regdom=XX`). You are asked for your country (suggested from the current regulatory domain or time zone); with `--yes` pass `--country XX`, otherwise this step is skipped. |
 | `keyboard-iso` | `applespi.iso_layout=1` (optional – only for ISO keyboards). |
 | `boot-splash` | amdgpu in the initramfs, Plymouth waits for amdgpu, and a small dracut module switches the backlight off while amdgpu re-initialises the panel (the takeover flicker itself cannot be avoided on Polaris). |
+| `boot-clean` | Suppresses `[DEPEND] Dependency failed` boot errors from unconfigured `sssd-*.socket` units (matching `sssd.service`'s `ConditionPathExists`), fixes `/etc/bluetooth` mode (`0555`), and clears executable bits on third-party systemd units. |
 | `touchpad` | Right-click area bottom-right, tap-to-click off (optional). |
 | `kernel-pin` | Switches Ubuntu's HWE kernel meta package to `linux-generic` so you stay on the 7.0 series the speaker patches are made for. If a newer non-7.0 kernel is already installed, boot the 7.0 one from GRUB's *Advanced options*. |
 | `power-profile` | Sets the power profile to "balanced" (optional). |
@@ -145,6 +148,13 @@ The speaker driver is [davidjo/snd_hda_macbookpro](https://github.com/davidjo/sn
 at commit `89b22ff`, packaged for DKMS and built strictly against the matching Ubuntu kernel
 source (building against the kernel.org 7.0 tarball crashes because Ubuntu's `struct hda_multi_out`
 differs).
+
+The Wi-Fi driver (`drivers/brcmfmac-apple/`) patches Ubuntu's in-tree `brcmfmac` (`msgbuf.c`) via
+DKMS: starting with `7.0.0-48-generic`, storing `DMA_FROM_DEVICE` in `brcmf_msgbuf_init_pktids()`
+clears Read permission in Intel VT-d IOMMU page tables, causing PCIe Completer Aborts when the
+BCM43602 FullMAC firmware reads posted RX/event buffers during WPA association. The patch restores
+`DMA_BIDIRECTIONAL` mappings and hardens `pktid` slot allocation/unmapping with atomic 3-state
+transitions and exact mapped lengths.
 
 ## Credits
 

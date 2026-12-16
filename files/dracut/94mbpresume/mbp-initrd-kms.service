@@ -2,8 +2,13 @@
 Description=Load MacBook GPU drivers after hibernate-resume check
 DefaultDependencies=no
 AssertPathExists=/etc/initrd-release
+# Do NOT order Before=plymouth-start.service: systemd-battery-check.service runs
+# After=plymouth-start.service and Before=systemd-hibernate-resume.service, so
+# Before=plymouth-start.service creates an ordering cycle that causes systemd to
+# delete systemd-hibernate-resume.service/start. plymouthd uses UseSimpledrm=0
+# and waits passively until amdgpu appears here.
 After=systemd-udevd.service systemd-udev-trigger.service systemd-hibernate-resume.service
-Before=plymouth-start.service systemd-vconsole-setup.service initrd-switch-root.target
+Before=systemd-vconsole-setup.service initrd-switch-root.target
 
 [Service]
 Type=oneshot
